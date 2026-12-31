@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">OpenFit3</string>
+    <string name="widget_default_title">Health</string>
+    <string name="widget_default_value">—</string>
+    <string name="widget_default_supporting">Open OpenFit3 to sync</string>
+    <string name="widget_steps_label">OpenFit Steps</string>
+    <string name="widget_distance_label">OpenFit Distance</string>
+    <string name="widget_water_label">OpenFit Water</string>
+    <string name="widget_sleep_label">OpenFit Sleep</string>
+    <string name="widget_heart_rate_label">OpenFit Heart Rate</string>
+    <string name="widget_blood_oxygen_label">OpenFit Blood Oxygen</string>
+    <string name="widget_steps_description">Today\'s steps and goal</string>
+    <string name="widget_distance_description">Today\'s distance and goal</string>
+    <string name="widget_water_description">Today\'s water intake and goal</string>
+    <string name="widget_sleep_description">Last night\'s sleep duration and quality</string>
+    <string name="widget_heart_rate_description">Today\'s average heart rate and range</string>
+    <string name="widget_blood_oxygen_description">Latest blood oxygen level</string>
+    <string name="widget_master_label">OpenFit Health Tiles</string>
+    <string name="widget_master_description">Cycles between selected health tiles</string>
+    <string name="widget_master_config_title">Choose health tiles</string>
+    <string name="widget_master_config_subtitle">Selected tiles rotate automatically at the interval below.</string>
+    <string name="widget_master_config_cycle_label">Cycle time (minutes)</string>
+    <string name="widget_master_config_cycle_error">Enter a number between 1 and 1440</string>
+    <string name="widget_master_config_save">Save</string>
+    <string name="widget_master_config_cancel">Cancel</string>
+</resources>
