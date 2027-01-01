@@ -95,7 +95,6 @@ private val defaultProfileManager: BandProfileManager by lazy {
                 screenOffOnly = target.screenOffOnly,
                 mutePhoneNotifications = target.mutePhoneNotifications,
                 disabledApps = target.disabledApps,
-                disabledChannels = current.disabledChannels,
             )
             NotificationSyncSettingsStore.save(storage, merged)
             if (merged.enabled != current.enabled) {

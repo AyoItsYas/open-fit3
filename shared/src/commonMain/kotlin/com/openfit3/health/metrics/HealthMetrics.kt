@@ -34,8 +34,6 @@ object HealthMetrics {
     fun averageRounded(values: List<Int>): Int =
         if (values.isEmpty()) 0 else ((values.sum().toLong() + values.size / 2) / values.size).toInt()
 
-    fun average(values: List<Int>): Int =
-        (values.sum().toDouble() / values.size).roundToInt()
 
     /** Maps a 0..100 stress score to its zone: relaxed, normal, high, or very high. */
     fun stressZoneIndex(value: Int): Int = when {
