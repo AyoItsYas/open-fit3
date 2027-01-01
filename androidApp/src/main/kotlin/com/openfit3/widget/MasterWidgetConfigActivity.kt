@@ -95,7 +95,7 @@ class MasterWidgetConfigActivity : Activity() {
         )
         val cycleInput = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
-            setText(initialCycleMinutes.toString())
+            setText(String.format("%d", initialCycleMinutes))
             contentDescription = getString(R.string.widget_master_config_cycle_label)
         }
         root.addView(

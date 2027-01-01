@@ -78,7 +78,6 @@ shared/src/
       BandSetting.kt              # band setting enum/groups, state mapping, packets
       BandSettings.kt             # quick-tile storage + ordering/toggle helpers
       BandQuickTile.kt            # quick-tile model, notification prefs, state mapping
-      BandSettingsSync.kt         # pure watch/phone setting packet -> state helpers
       BandSettingsMapper.kt       # persisted watch settings row <-> protocol state
       BandCommandBindings.kt      # portable band command bindings (UI/widgets/notifications)
       BandPhoneModeSync.kt        # portable phone DND/Bedtime sync bindings
@@ -129,7 +128,7 @@ shared/src/
       core/                       # ByteCoding, Crc16, SamsungUuid, TimeMath,
                                   # SaMessageCodec, SapCodec, SapReassembler
       codec/                      # stateless strict codecs: Battery, Call, DeviceInfo,
-                                  # Floor, FoodGoal, Health, HealthProtocolModels,
+                                  # Floor, FoodGoal, Health, HealthConstants,
                                   # Notification, Oobe, QuickMessage, Settings, Sleep,
                                   # Vital, WatchFace, Water
       session/                    # Fit3ProtocolSession, ProtocolModels, LargeDataAssembler
@@ -146,7 +145,6 @@ shared/src/
                                   # BandSettingsScreen, SettingsScreen, DebugScreen
       theme/                      # Theme.kt, ThemeMode.kt, DynamicColor.kt
       BackupTransfer.kt           # Compose ActivityResult backup glue
-      BandSettingIcon.kt          # BandSetting -> Compose ImageVector
       components/                 # generic reusable base components only
         ChartCaptions.kt, ChartToggleContainer.kt,
         TimelineBarChart.kt, LineChart.kt, HourlyRangeBarChart.kt,
@@ -207,8 +205,7 @@ shared/src/
   `HealthSummary`.
 - Band-setting domain logic lives in `band/BandSetting.kt`; persisted quick-reply/call-decline
   lists live in `band/QuickMessageSettings.kt` (wire codec remains in
-  `protocol/codec/QuickMessageCodec.kt`); only the Compose icon mapping lives in
-  `ui/BandSettingIcon.kt`.
+  `protocol/codec/QuickMessageCodec.kt`).
 - Database diagnostics (`DataMetrics`, `loadDataMetrics`, `formatByteCount`) live in
   `database/DatabaseDiagnostics.kt`, not in `SettingsScreen`.
 - Protocol core helpers are split by purpose (`ByteCoding`, `Crc16`, `SamsungUuid`, `TimeMath`,

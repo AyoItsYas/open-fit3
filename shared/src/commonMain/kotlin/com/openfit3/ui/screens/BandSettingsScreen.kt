@@ -85,6 +85,12 @@ import com.openfit3.notifications.loadNotificationApps
 import com.openfit3.notifications.requestNotificationAccess
 import com.openfit3.notifications.requestNotificationPermission
 import com.openfit3.notifications.setNotificationSyncActive
+import com.openfit3.band.profile.listBandProfiles
+import com.openfit3.band.profile.applyBandProfile
+import com.openfit3.band.profile.deleteBandProfile
+import com.openfit3.band.profile.trigger.listBandProfileTriggers
+import com.openfit3.band.profile.trigger.listAvailableBandProfileTriggers
+import com.openfit3.band.profile.trigger.unregisterBandProfileTrigger
 import com.openfit3.band.BandSetting
 import com.openfit3.band.BandSettingGroup
 import com.openfit3.band.getBandCommandBindings

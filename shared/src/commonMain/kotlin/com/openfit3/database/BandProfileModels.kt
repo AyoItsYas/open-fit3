@@ -6,7 +6,7 @@ import com.openfit3.protocol.codec.SettingsCodec
 
 const val BAND_PROFILE_DEFAULT_ID = "default"
 const val BAND_PROFILE_DEFAULT_NAME = "Default"
-const val BAND_PROFILE_DEFAULT_DESCRIPTION = "Your everday goto band settings"
+const val BAND_PROFILE_DEFAULT_DESCRIPTION = "Your everyday goto band settings"
 
 /** Only quick-tile-configurable band settings are stored in a profile. */
 val BAND_PROFILE_SETTINGS: List<BandSetting> = listOf(

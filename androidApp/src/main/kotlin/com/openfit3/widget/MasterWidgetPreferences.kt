@@ -1,6 +1,7 @@
 package com.openfit3.widget
 
 import android.content.Context
+import androidx.core.content.edit
 
 /** Stores the selected tile types for each master widget instance. */
 object MasterWidgetPreferences {
@@ -22,9 +23,9 @@ object MasterWidgetPreferences {
 
     fun saveSelectedTypes(context: Context, appWidgetId: Int, types: Collection<HealthWidgetType>) {
         val value = types.map { it.name }.joinToString(",")
-        prefs(context).edit()
-            .putString(KEY_PREFIX + appWidgetId, value)
-            .apply()
+        prefs(context).edit {
+            putString(KEY_PREFIX + appWidgetId, value)
+        }
     }
 
     fun cycleMinutes(context: Context, appWidgetId: Int): Int =
@@ -33,19 +34,19 @@ object MasterWidgetPreferences {
             .coerceIn(MIN_CYCLE_MINUTES, MAX_CYCLE_MINUTES)
 
     fun saveCycleMinutes(context: Context, appWidgetId: Int, minutes: Int) {
-        prefs(context).edit()
-            .putInt(
+        prefs(context).edit {
+            putInt(
                 KEY_CYCLE_PREFIX + appWidgetId,
                 minutes.coerceIn(MIN_CYCLE_MINUTES, MAX_CYCLE_MINUTES),
             )
-            .apply()
+        }
     }
 
     fun clear(context: Context, appWidgetId: Int) {
-        prefs(context).edit()
-            .remove(KEY_PREFIX + appWidgetId)
-            .remove(KEY_CYCLE_PREFIX + appWidgetId)
-            .apply()
+        prefs(context).edit {
+            remove(KEY_PREFIX + appWidgetId)
+            remove(KEY_CYCLE_PREFIX + appWidgetId)
+        }
     }
 
     private fun prefs(context: Context) = context.applicationContext
