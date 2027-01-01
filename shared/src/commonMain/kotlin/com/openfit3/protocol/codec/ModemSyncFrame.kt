@@ -15,7 +15,7 @@ import com.openfit3.protocol.core.readLe32
  *   type 141 for every record, followed by a DeviceInfo footer). Parsing the whole
  *   list avoids assuming the wanted feature is always the first parameter at offset 5.
  */
-internal object ModenSyncFrame {
+internal object ModemSyncFrame {
     const val HEADER = 0x82
     const val PARAM_SEQUENCE = 0xE0
     const val PARAM_DEVICE_INFO = 0x05

@@ -12,14 +12,14 @@ import com.openfit3.protocol.codec.BatteryCodec
  * edge-triggered: it fires when the battery enters the threshold range and latches until a
  * reading leaves it again.
  */
-class ChargeThreshhold(
+class ChargeThreshold(
     override val id: String,
     override var enabled: Boolean = true,
     thresholdPercent: Int = DEFAULT_THRESHOLD_PERCENT,
     greaterThan: Boolean = DEFAULT_GREATER_THAN,
     override var profileId: String = BAND_PROFILE_DEFAULT_ID,
 ) : BandProfileTrigger {
-    override val typeId: String = ChargeThreshholdType.id
+    override val typeId: String = ChargeThresholdType.id
 
     var thresholdPercent: Int = thresholdPercent
         set(value) {
@@ -48,7 +48,7 @@ class ChargeThreshhold(
         greaterThan: Boolean = this.greaterThan,
         profileId: String = this.profileId,
         enabled: Boolean = this.enabled,
-    ): ChargeThreshhold {
+    ): ChargeThreshold {
         require(thresholdPercent in 0..100) {
             "Charge threshold must be between 0 and 100: $thresholdPercent"
         }
@@ -83,7 +83,7 @@ class ChargeThreshhold(
     }
 }
 
-object ChargeThreshholdType : BandProfileTriggerType {
+object ChargeThresholdType : BandProfileTriggerType {
     const val KEY_THRESHOLD_PERCENT = "thresholdPercent"
     const val KEY_GREATER_THAN = "greaterThan"
 
@@ -100,13 +100,13 @@ object ChargeThreshholdType : BandProfileTriggerType {
             kind = BandProfileTriggerFieldKind.NUMBER,
             minNumber = 0.0,
             maxNumber = 100.0,
-            defaultValue = ChargeThreshhold.DEFAULT_THRESHOLD_PERCENT.toString(),
+            defaultValue = ChargeThreshold.DEFAULT_THRESHOLD_PERCENT.toString(),
         ),
         BandProfileTriggerConfigField(
             key = KEY_GREATER_THAN,
             label = "Battery is greater than threshold",
             kind = BandProfileTriggerFieldKind.BOOLEAN,
-            defaultValue = ChargeThreshhold.DEFAULT_GREATER_THAN.toString(),
+            defaultValue = ChargeThreshold.DEFAULT_GREATER_THAN.toString(),
             trueLabel = "Greater than",
             falseLabel = "Less than",
             trueDescription = "Apply when battery is at or above this level",
@@ -127,7 +127,7 @@ object ChargeThreshholdType : BandProfileTriggerType {
         config: Map<String, String>,
     ): BandProfileTrigger? {
         if (!validate(config)) return null
-        return ChargeThreshhold(
+        return ChargeThreshold(
             id = id,
             enabled = enabled,
             thresholdPercent = config.getValue(KEY_THRESHOLD_PERCENT).toInt(),
@@ -146,5 +146,5 @@ object ChargeThreshholdType : BandProfileTriggerType {
 
 /** Trigger types available to the app. Add future trigger implementations here. */
 val DEFAULT_BAND_PROFILE_TRIGGER_TYPES: List<BandProfileTriggerType> = listOf(
-    ChargeThreshholdType,
+    ChargeThresholdType,
 )

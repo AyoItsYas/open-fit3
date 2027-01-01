@@ -82,13 +82,13 @@ class BandProfileTriggerTest {
 
     private fun chargeConfig(threshold: Int, greaterThan: Boolean = false): Map<String, String> =
         mapOf(
-            ChargeThreshholdType.KEY_THRESHOLD_PERCENT to threshold.toString(),
-            ChargeThreshholdType.KEY_GREATER_THAN to greaterThan.toString(),
+            ChargeThresholdType.KEY_THRESHOLD_PERCENT to threshold.toString(),
+            ChargeThresholdType.KEY_GREATER_THAN to greaterThan.toString(),
         )
 
     @Test
     fun chargeThresholdFiresOncePerCrossingBelow() {
-        val trigger = ChargeThreshhold(
+        val trigger = ChargeThreshold(
             id = "low",
             enabled = true,
             thresholdPercent = 20,
@@ -106,7 +106,7 @@ class BandProfileTriggerTest {
 
     @Test
     fun chargeThresholdFiresOncePerCrossingAbove() {
-        val trigger = ChargeThreshhold(
+        val trigger = ChargeThreshold(
             id = "high",
             enabled = true,
             thresholdPercent = 80,
@@ -123,7 +123,7 @@ class BandProfileTriggerTest {
 
     @Test
     fun chargeThresholdRespectsEnabledAndConfiguration() {
-        val trigger = ChargeThreshhold(
+        val trigger = ChargeThreshold(
             id = "low",
             enabled = true,
             thresholdPercent = 20,
@@ -165,19 +165,19 @@ class BandProfileTriggerTest {
         )
 
         val definition = manager.listAvailableTriggers().single()
-        assertEquals(ChargeThreshholdType.id, definition.typeId)
+        assertEquals(ChargeThresholdType.id, definition.typeId)
         assertEquals(2, definition.configFields.size)
 
         val registered = assertNotNull(
             manager.registerTrigger(
-                typeId = ChargeThreshholdType.id,
+                typeId = ChargeThresholdType.id,
                 profileId = "battery_saver",
                 config = chargeConfig(15),
             ),
         )
         assertEquals("trigger_test", registered.triggerId)
-        assertEquals("15", registered.config[ChargeThreshholdType.KEY_THRESHOLD_PERCENT])
-        assertEquals("false", registered.config[ChargeThreshholdType.KEY_GREATER_THAN])
+        assertEquals("15", registered.config[ChargeThresholdType.KEY_THRESHOLD_PERCENT])
+        assertEquals("false", registered.config[ChargeThresholdType.KEY_GREATER_THAN])
         assertEquals("Battery ≤ 15%", registered.summary)
         assertEquals(1, store.listBandProfileTriggers().size)
         assertEquals(registered, manager.listTriggers().single())
@@ -249,7 +249,7 @@ class BandProfileTriggerTest {
             generateId = { "trigger_test" },
         )
         manager.registerTrigger(
-            typeId = ChargeThreshholdType.id,
+            typeId = ChargeThresholdType.id,
             profileId = "battery_saver",
             config = chargeConfig(15),
         )
@@ -282,25 +282,25 @@ class BandProfileTriggerTest {
         )
         assertNull(
             manager.registerTrigger(
-                typeId = ChargeThreshholdType.id,
+                typeId = ChargeThresholdType.id,
                 profileId = " ",
                 config = chargeConfig(20),
             ),
         )
         assertNull(
             manager.registerTrigger(
-                typeId = ChargeThreshholdType.id,
+                typeId = ChargeThresholdType.id,
                 profileId = "default",
                 config = chargeConfig(101),
             ),
         )
         assertNull(
             manager.registerTrigger(
-                typeId = ChargeThreshholdType.id,
+                typeId = ChargeThresholdType.id,
                 profileId = "default",
                 config = mapOf(
-                    ChargeThreshholdType.KEY_THRESHOLD_PERCENT to "20",
-                    ChargeThreshholdType.KEY_GREATER_THAN to "maybe",
+                    ChargeThresholdType.KEY_THRESHOLD_PERCENT to "20",
+                    ChargeThresholdType.KEY_GREATER_THAN to "maybe",
                 ),
             ),
         )
@@ -317,7 +317,7 @@ class BandProfileTriggerTest {
             generateId = { "trigger_test" },
         )
         manager.registerTrigger(
-            typeId = ChargeThreshholdType.id,
+            typeId = ChargeThresholdType.id,
             profileId = "battery_saver",
             config = chargeConfig(15),
         )
