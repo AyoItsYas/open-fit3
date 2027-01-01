@@ -30,33 +30,52 @@ object VitalCodec {
     }
 
     fun parse(message: ByteArray): List<Sample>? {
-        if (message.size < 12 || (message[0].toInt() and 0xff) != 0x82 ||
-            (message[2].toInt() and 0xff) != 0xe0) return null
-        val type = message[5].toInt() and 0xff
-        if (type !in setOf(10, 16, 19, 112)) return null
-        var offset = 6
+        val frame = ModenSyncFrame.parse(message) ?: return null
+        val blocks = frame.features.filter { it.type in VITAL_TYPES }
+        if (blocks.isEmpty()) return null
         val samples = ArrayList<Sample>()
-        repeat(128) {
-            if (offset + 5 > message.size) return null
-            val more = message[offset++].toInt() and 0xff
-            if (more !in 0..1) return null
-            val length = readLe32(message, offset) ?: return null
-            offset += 4
-            if (length <= 0 || length > 65_536 || offset + length > message.size) return null
-            val sample = parseRecord(type, message, offset, offset + length) ?: return null
-            samples += sample
-            offset += length
-            if (more == 0) return samples
+        for (block in blocks) {
+            val type = block.type
+            val bytes = block.payload
+            var offset = 0
+            var records = 0
+            while (true) {
+                if (records++ >= 128 || offset + 5 > bytes.size) return null
+                val more = bytes[offset++].toInt() and 0xff
+                if (more !in 0..1) return null
+                val length = readLe32(bytes, offset) ?: return null
+                offset += 4
+                if (length <= 0 || length > 65_536 || length > bytes.size - offset) return null
+                val start = offset
+                val end = offset + length
+                val sample = parseRecord(type, bytes, start, end, false)
+                    ?: (if (type == 16) parseRecord(type, bytes, start, end, true) else null)
+                    ?: return null
+                samples += sample
+                offset += length
+                if (more == 0) {
+                    if (offset != bytes.size) return null
+                    break
+                }
+            }
         }
-        return null
+        return samples
     }
 
-    private fun parseRecord(type: Int, bytes: ByteArray, start: Int, end: Int): Sample? {
+    private val VITAL_TYPES = setOf(10, 16, 19, 112)
+
+    private fun parseRecord(
+        type: Int,
+        bytes: ByteArray,
+        start: Int,
+        end: Int,
+        slotScalars: Boolean,
+    ): Sample? {
         val fields = HashMap<Int, ByteArray>()
         var offset = start
         while (offset < end) {
             val id = bytes[offset++].toInt() and 0xff
-            val width = fieldWidth(type, id)
+            val width = fieldWidth(type, id, slotScalars)
             if (width == 0) return null
             if (width < 0) {
                 if (offset + 4 > end) return null
@@ -103,7 +122,7 @@ object VitalCodec {
         )
     }
 
-    private fun fieldWidth(type: Int, id: Int): Int {
+    private fun fieldWidth(type: Int, id: Int, slotScalars: Boolean): Int {
         if (id in setOf(1, 2, 3, 5, 151, 153)) return 4
         return when (type) {
             10 -> when (id) {
@@ -127,9 +146,9 @@ object VitalCodec {
                 else -> 0
             }
             16 -> when (id) {
-                in 28..37 -> 2
+                in 28..37 -> if (slotScalars) 4 else 2
                 40, 80 -> 4
-                81, 83, 86 -> 1
+                81, 83, 86 -> if (slotScalars) 4 else 1
                 82, 117 -> 16
                 else -> 0
             }

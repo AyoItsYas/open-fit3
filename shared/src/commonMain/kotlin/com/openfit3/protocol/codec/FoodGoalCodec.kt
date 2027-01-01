@@ -29,25 +29,31 @@ object FoodGoalCodec {
     )
 
     fun parse(message: ByteArray): List<Goal>? {
-        if (message.size < 11 || (message[0].toInt() and 0xff) != SYNC_HEADER) return null
-        if ((message[2].toInt() and 0xff) != PARAM_SEQUENCE ||
-            (message[5].toInt() and 0xff) != FEATURE_TYPE
-        ) return null
-        var offset = 6
+        val frame = ModenSyncFrame.parse(message) ?: return null
+        val blocks = frame.features.filter { it.type == FEATURE_TYPE }
+        if (blocks.isEmpty()) return null
         val goals = ArrayList<Goal>()
-        repeat(128) {
-            if (offset >= message.size) return null
-            val more = message[offset++].toInt() and 0xff
-            if (more !in 0..1) return null
-            val length = readLe32(message, offset) ?: return null
-            offset += 4
-            if (length <= 0 || offset + length > message.size) return null
-            val goal = parseRecord(message, offset, offset + length) ?: return null
-            goals += goal
-            offset += length
-            if (more == 0) return goals
+        for (block in blocks) {
+            val bytes = block.payload
+            var offset = 0
+            var records = 0
+            while (true) {
+                if (records++ >= 128 || offset >= bytes.size) return null
+                val more = bytes[offset++].toInt() and 0xff
+                if (more !in 0..1) return null
+                val length = readLe32(bytes, offset) ?: return null
+                offset += 4
+                if (length <= 0 || length > bytes.size - offset) return null
+                val goal = parseRecord(bytes, offset, offset + length) ?: return null
+                goals += goal
+                offset += length
+                if (more == 0) {
+                    if (offset != bytes.size) return null
+                    break
+                }
+            }
         }
-        return null
+        return goals
     }
 
     private fun parseRecord(message: ByteArray, start: Int, end: Int): Goal? {

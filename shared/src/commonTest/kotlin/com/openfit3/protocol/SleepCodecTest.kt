@@ -95,12 +95,15 @@ class SleepCodecTest {
             field(117, ByteArray(16) { 0x2 }),
             field(16, le4(5)),                 // quality
             field(17, le4(82.5f.toRawBits())), // efficiency
-            field(22, byteArrayOf(78.toByte())), // sleep score
-            field(23, byteArrayOf(0x34, 0x01)), // sleep duration 0x0134 = 308 min
-            field(24, byteArrayOf(4)),          // sleep cycle
+            field(22, le4(78)),                 // sleep score
+            field(23, le4(308)),                // sleep duration 308 min
+            field(24, le4(4)),                  // sleep cycle
             field(26, le4(70.0f.toRawBits())),  // physical recovery
             field(27, le4(65.0f.toRawBits())),  // mental recovery
             field(25, le4(2.5f.toRawBits())),   // movement awakening
+            field(28, le4(1)),                  // factor 01
+            field(35, le4(9)),                  // factor 08 (still a 4-byte slot)
+            field(39, le4(4)),                  // extra_data
             field(1, time(1798570970000L)),
             field(2, time(1798593802000L)),
             field(3, le4(19800000)),
@@ -113,6 +116,8 @@ class SleepCodecTest {
         assertEquals(4, combined.sleepCycle)
         assertEquals(70.0f, combined.physicalRecovery?.toFloat())
         assertEquals(65.0f, combined.mentalRecovery?.toFloat())
+        assertEquals(1, combined.factors[0])
+        assertEquals(9, combined.factors[7])
     }
 
     @Test
@@ -175,6 +180,25 @@ class SleepCodecTest {
         val bin = raw.bins.single()
         assertEquals(listOf(10, 11, 12, 13, 14, 15, 16), bin.acc)
         assertEquals(listOf(listOf(90, 1, 800)), bin.rri)
+    }
+
+    @Test
+    fun decodesMultipleStageParametersInOneSyncFrame() {
+        val nightStart = 1798570970000L
+        fun stageRecord(stage: Int, start: Long, end: Long): ByteArray =
+            byteArrayOf(0) +
+                field(1, time(start)) + field(2, time(end)) +
+                field(3, le4(0)) + field(5, time(end)) +
+                field(82, le4(stage)) + field(85, ByteArray(16) { 0x11 }) +
+                field(151, le4(1)) + field(153, le4(1))
+        val frame =
+            byteArrayOf(0x82.toByte(), 4, 0xe0.toByte(), 1, 0, 17) +
+                stageRecord(SleepCodec.LIGHT, nightStart, nightStart + 60_000L) +
+                byteArrayOf(17) +
+                stageRecord(SleepCodec.DEEP, nightStart + 60_000L, nightStart + 120_000L) +
+                byteArrayOf(5, 0)
+        val stages = assertNotNull(SleepCodec.parseStages(frame))
+        assertEquals(listOf(SleepCodec.LIGHT, SleepCodec.DEEP), stages.map { it.kind })
     }
 
     @Test

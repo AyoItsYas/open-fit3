@@ -27,19 +27,18 @@ object DeviceInfoCodec {
 
     /** Parses a sync frame whose first feature parameter is device info (type 5). */
     fun parse(message: ByteArray): Info? {
-        if (message.size < 8 || (message[0].toInt() and 0xff) != SYNC_HEADER) return null
-        if ((message[2].toInt() and 0xff) != PARAM_SEQUENCE ||
-            (message[5].toInt() and 0xff) != FEATURE_TYPE
-        ) return null
-        val length = message[6].toInt() and 0xff
-        val start = 7
-        val end = start + length
-        if (end > message.size) return null
+        val frame = ModenSyncFrame.parse(message) ?: return null
+        val feature = frame.features.firstOrNull()
+        if (feature == null || feature.type != FEATURE_TYPE) return null
+        return parsePayload(feature.payload)
+    }
 
+    private fun parsePayload(payload: ByteArray): Info? {
         var info = Info()
-        var offset = start
+        var offset = 0
+        val end = payload.size
         while (offset < end) {
-            val tag = message[offset++].toInt() and 0xff
+            val tag = payload[offset++].toInt() and 0xff
             when (tag) {
                 1 -> {
                     if (offset >= end) return null
@@ -47,18 +46,18 @@ object DeviceInfoCodec {
                 }
                 2 -> {
                     if (offset + 2 > end) return null
-                    info = info.copy(deviceType = readLe16(message, offset))
+                    info = info.copy(deviceType = readLe16(payload, offset))
                     offset += 2
                 }
                 3 -> {
                     if (offset + 2 > end) return null
-                    val major = message[offset].toInt() and 0xff
-                    val minor = message[offset + 1].toInt() and 0xff
+                    val major = payload[offset].toInt() and 0xff
+                    val minor = payload[offset + 1].toInt() and 0xff
                     info = info.copy(version = "$major.${minor.toString().padStart(2, '0')}")
                     offset += 2
                 }
                 4, 5, 6, 8 -> {
-                    val time = readTime(message, offset, end) ?: return null
+                    val time = readTime(payload, offset, end) ?: return null
                     info = when (tag) {
                         4 -> info.copy(lastSyncTime = time)
                         5 -> info.copy(syncStart = time)
@@ -69,7 +68,7 @@ object DeviceInfoCodec {
                 }
                 7 -> {
                     if (offset >= end) return null
-                    info = info.copy(isLastChunk = (message[offset].toInt() and 0xff) != 0)
+                    info = info.copy(isLastChunk = (payload[offset].toInt() and 0xff) != 0)
                     offset += 1
                 }
                 else -> return null

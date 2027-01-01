@@ -174,36 +174,40 @@ object SleepCodec {
     }
 
     /** Length-prefixed Fit3 combined-sleep summary (feature 137). */
-    fun parseCombined(packet: ByteArray): List<Combined>? = lengthPrefixedRecords(
-        packet,
-        HealthConstants.DATA_SLEEP_COMBINED,
-        width = ::combinedWidth,
-    ) { fields ->
-        val start = fields[1]?.let(::time) ?: return@lengthPrefixedRecords null
-        val end = fields[2]?.let(::time) ?: return@lengthPrefixedRecords null
-        val uuid = fields[117]?.toSamsungUuid() ?: return@lengthPrefixedRecords null
-        Combined(
-            dataUuid = uuid,
-            start = start,
-            end = end,
-            quality = fields[16]?.let(::int),
-            efficiency = fields[17]?.let(::float)?.finite(),
-            hasSleepData = fields[18]?.let(::byte)?.orMinusOne(),
-            originalBedTime = fields[19]?.let(::time),
-            originalWakeUpTime = fields[20]?.let(::time),
-            originalEfficiency = fields[21]?.let(::float)?.finite(),
-            sleepScore = fields[22]?.let(::byte),
-            sleepDurationMin = fields[23]?.let(::uShort),
-            sleepCycle = fields[24]?.let(::byte),
-            movementAwakening = fields[25]?.let(::float)?.finite(),
-            physicalRecovery = fields[26]?.let(::float)?.finite(),
-            mentalRecovery = fields[27]?.let(::float)?.finite(),
-            factors = (28..37).map { fields[it]?.let { f -> int(f) } },
-            dataVersion = fields[38]?.let(::int),
-            totalRemDurationMin = fields[40]?.let(::int),
-            timeOffsetMillis = fields[3]?.let(::timeOffset),
-        )
-    }
+    fun parseCombined(packet: ByteArray): List<Combined>? =
+        parseCombinedWith(packet, slotScalars = false) ?: parseCombinedWith(packet, slotScalars = true)
+
+    private fun parseCombinedWith(packet: ByteArray, slotScalars: Boolean): List<Combined>? =
+        lengthPrefixedRecords(
+            packet,
+            HealthConstants.DATA_SLEEP_COMBINED,
+            width = { id -> combinedWidth(id, slotScalars) },
+        ) { fields ->
+            val start = fields[1]?.let(::time) ?: return@lengthPrefixedRecords null
+            val end = fields[2]?.let(::time) ?: return@lengthPrefixedRecords null
+            val uuid = fields[117]?.toSamsungUuid() ?: return@lengthPrefixedRecords null
+            Combined(
+                dataUuid = uuid,
+                start = start,
+                end = end,
+                quality = fields[16]?.let(::int),
+                efficiency = fields[17]?.let(::float)?.finite(),
+                hasSleepData = fields[18]?.let(::byte)?.orMinusOne(),
+                originalBedTime = fields[19]?.let(::time),
+                originalWakeUpTime = fields[20]?.let(::time),
+                originalEfficiency = fields[21]?.let(::float)?.finite(),
+                sleepScore = fields[22]?.let(::byte),
+                sleepDurationMin = fields[23]?.let(::uShort),
+                sleepCycle = fields[24]?.let(::byte),
+                movementAwakening = fields[25]?.let(::float)?.finite(),
+                physicalRecovery = fields[26]?.let(::float)?.finite(),
+                mentalRecovery = fields[27]?.let(::float)?.finite(),
+                factors = (28..37).map { fields[it]?.let { f -> uShort(f) } },
+                dataVersion = fields[38]?.let(::int),
+                totalRemDurationMin = fields[40]?.let(::int),
+                timeOffsetMillis = fields[3]?.let(::timeOffset),
+            )
+        }
 
     /** Fixed 8-field snoring records (feature 140). */
     fun parseSnoring(packet: ByteArray): List<Snoring>? = fixedFieldRecords(
@@ -323,22 +327,31 @@ object SleepCodec {
         noinline width: (Int) -> Int,
         build: (Map<Int, ByteArray>) -> T?,
     ): List<T>? {
-        if (!isSyncFeature(packet, type)) return null
-        var offset = 6
+        val frame = ModenSyncFrame.parse(packet) ?: return null
+        val blocks = frame.features.filter { it.type == type }
+        if (blocks.isEmpty()) return null
         val result = ArrayList<T>()
-        repeat(MAX_RECORDS) {
-            if (offset >= packet.size) return null
-            val more = packet[offset++].toInt() and 0xff
-            if (more !in 0..1) return null
-            val length = readLe32(packet, offset) ?: return null
-            offset += 4
-            if (length <= 0 || length > MAX_BLOB || offset + length > packet.size) return null
-            val fields = fieldsIn(packet, offset, offset + length, width) ?: return null
-            offset += length
-            build(fields)?.let(result::add)
-            if (more == 0) return result
+        for (block in blocks) {
+            var offset = 0
+            var records = 0
+            val bytes = block.payload
+            while (true) {
+                if (records++ >= MAX_RECORDS || offset >= bytes.size) return null
+                val more = bytes[offset++].toInt() and 0xff
+                if (more !in 0..1) return null
+                val length = readLe32(bytes, offset) ?: return null
+                offset += 4
+                if (length <= 0 || length > MAX_BLOB || length > bytes.size - offset) return null
+                val fields = fieldsIn(bytes, offset, offset + length, width) ?: return null
+                offset += length
+                build(fields)?.let(result::add)
+                if (more == 0) {
+                    if (offset != bytes.size) return null
+                    break
+                }
+            }
         }
-        return null
+        return result
     }
 
     private inline fun <T> fixedFieldRecords(
@@ -348,27 +361,36 @@ object SleepCodec {
         width: (Int) -> Int,
         build: (Map<Int, ByteArray>) -> T?,
     ): List<T>? {
-        if (!isSyncFeature(packet, type)) return null
-        var offset = 6
+        val frame = ModenSyncFrame.parse(packet) ?: return null
+        val blocks = frame.features.filter { it.type == type }
+        if (blocks.isEmpty()) return null
         val result = ArrayList<T>()
-        repeat(MAX_RECORDS) {
-            if (offset >= packet.size) return null
-            val more = packet[offset++].toInt() and 0xff
-            if (more !in 0..1) return null
-            val fields = HashMap<Int, ByteArray>()
-            repeat(fieldCount) {
-                if (offset >= packet.size) return null
-                val id = packet[offset++].toInt() and 0xff
-                val w = width(id)
-                if (w <= 0 || offset + w > packet.size) return null
-                if (fields.containsKey(id)) return null
-                fields[id] = packet.copyOfRange(offset, offset + w)
-                offset += w
+        for (block in blocks) {
+            val bytes = block.payload
+            var offset = 0
+            var records = 0
+            while (true) {
+                if (records++ >= MAX_RECORDS || offset >= bytes.size) return null
+                val more = bytes[offset++].toInt() and 0xff
+                if (more !in 0..1) return null
+                val fields = HashMap<Int, ByteArray>()
+                repeat(fieldCount) {
+                    if (offset >= bytes.size) return null
+                    val id = bytes[offset++].toInt() and 0xff
+                    val w = width(id)
+                    if (w <= 0 || offset + w > bytes.size) return null
+                    if (fields.containsKey(id)) return null
+                    fields[id] = bytes.copyOfRange(offset, offset + w)
+                    offset += w
+                }
+                build(fields)?.let(result::add)
+                if (more == 0) {
+                    if (offset != bytes.size) return null
+                    break
+                }
             }
-            build(fields)?.let(result::add)
-            if (more == 0) return result
         }
-        return null
+        return result
     }
 
     private fun fieldsIn(bytes: ByteArray, start: Int, end: Int, width: (Int) -> Int): Map<Int, ByteArray>? {
@@ -396,19 +418,14 @@ object SleepCodec {
         return fields
     }
 
-    private fun isSyncFeature(packet: ByteArray, type: Int): Boolean =
-        packet.size >= 6 && (packet[0].toInt() and 0xff) == 0x82 &&
-            (packet[2].toInt() and 0xff) == 0xe0 &&
-            (packet[5].toInt() and 0xff) == type
-
     // --- Width + scalar helpers --------------------------------------------------------
 
-    private fun combinedWidth(id: Int): Int = when (id) {
+    private fun combinedWidth(id: Int, slotScalars: Boolean): Int = when (id) {
         117 -> 16
         16, 17, 19, 20, 21, 25, 26, 27, 38 -> 4
-        18, 22, 24 -> 1
-        23 -> 2
-        in 28..37 -> if (id == 35) 1 else 2
+        18, 22, 24, 39 -> if (slotScalars) 4 else 1
+        23 -> if (slotScalars) 4 else 2
+        in 28..37 -> if (slotScalars) 4 else 2
         in COMMON_INT_FIELDS -> 4
         else -> -1
     }

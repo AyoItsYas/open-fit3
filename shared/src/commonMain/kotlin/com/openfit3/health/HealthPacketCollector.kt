@@ -50,16 +50,17 @@ class HealthPacketCollector(
     private fun collect(message: ByteArray) {
         val payload = resolvePayload(message) ?: return
         val samples = VitalCodec.parse(payload) ?: return
-        val type = samples.first().type
-        if (type !in COLLECTED_TYPES) return
         val now = nowMillis()
         val oldest = now - maxAgeMillis
         val newest = now + maxFutureMillis
-        val valid = samples.filter { it.isMeasuredWithin(oldest, newest) }
-        when (type) {
-            HealthConstants.DATA_HEART_RATE -> collectHeartRates(valid)
-            HealthConstants.DATA_STRESS -> collectStress(valid)
-            HealthConstants.DATA_OXYGEN_SATURATION -> collectSpo2(valid)
+        samples.groupBy { it.type }.forEach { (type, typeSamples) ->
+            if (type !in COLLECTED_TYPES) return@forEach
+            val valid = typeSamples.filter { it.isMeasuredWithin(oldest, newest) }
+            when (type) {
+                HealthConstants.DATA_HEART_RATE -> collectHeartRates(valid)
+                HealthConstants.DATA_STRESS -> collectStress(valid)
+                HealthConstants.DATA_OXYGEN_SATURATION -> collectSpo2(valid)
+            }
         }
     }
 

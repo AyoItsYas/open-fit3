@@ -91,6 +91,14 @@ class HealthCodecTest {
             byteArrayOf(0xae.toByte(), 1, 4, 3, 0),
             reply.copyOfRange(ae, ae + 5),
         )
+        // Tracker feature advertises sleep_message version 1001 so the watch enables
+        // detailed sleep staging and stage sync.
+        val b3 = reply.indexOfFirst { (it.toInt() and 0xff) == 0xb3 }
+        assertTrue(b3 > 0)
+        assertContentEquals(
+            byteArrayOf(0xb3.toByte(), 4, 1, 12, 0xe9.toByte(), 3),
+            reply.copyOfRange(b3, b3 + 6),
+        )
         // Wearable message version is 5.03 (not 5.18).
         val c3 = reply.indexOfFirst { (it.toInt() and 0xff) == 0xc3 }
         assertTrue(c3 > 0)
@@ -123,7 +131,7 @@ class HealthCodecTest {
         val combinedPacket = lengthPrefixed(
             137,
             field(117, uuid), field(1, time(start)), field(2, time(end)),
-            field(17, le4(82.5f.toRawBits())), field(22, byteArrayOf(78.toByte())),
+            field(17, le4(82.5f.toRawBits())), field(22, le4(78)),
             field(40, le4(95)),
         )
         val episode = HealthCodec.handle(HealthState(), episodePacket, end + 60_000L).state
@@ -178,6 +186,16 @@ class HealthCodecTest {
         val request = HealthCodec.checkStatusRequest(10001)
         assertEquals(listOf(0x01, 0x01, 0xe0, 0x11, 0x27), request.map { it.toInt() and 0xff })
         assertEquals(0x34, HealthCodec.mobileCapabilityRequest.single().toInt() and 0xff)
+    }
+
+    @Test
+    fun parsesDataFeatureAfterLeadingDeviceInfo() {
+        val record = field(1, time(now - 120_000L)) + field(2, time(now - 60_000L)) +
+            field(32, byteArrayOf(75))
+        val frame = byteArrayOf(0x82.toByte(), 3, 0xe0.toByte(), 1, 0, 5, 0, 10, 0) +
+            le4(record.size) + record
+        val result = HealthCodec.handle(HealthState(), frame, now)
+        assertEquals(75, result.state.heartRate)
     }
 
     @Test
@@ -322,10 +340,22 @@ class HealthCodecTest {
     }
 
     @Test
-    fun largeDataAssemblerReassemblesChunksAndAcks() {
+    fun largeDataAssemblerReassemblesBigEndianChunksAndAcks() {
         val assembler = LargeDataAssembler()
         val first = byteArrayOf(63, 0, 0, 0, 0, 0, 1, 2, 3)
-        val second = byteArrayOf(63, 2, 1, 0, 0, 0, 4, 5)
+        val second = byteArrayOf(63, 2, 0, 0, 0, 1, 4, 5)
+        assertNull(assembler.accept(first)?.payload)
+        val result = assembler.accept(second)
+        assertNotNull(result)
+        assertContentEquals(byteArrayOf(1, 2, 3, 4, 5), result.payload)
+        assertContentEquals(byteArrayOf(62, 9, 0, 0, 0, 2), result.reply)
+    }
+
+    @Test
+    fun largeDataAssemblerReassemblesCapturedLittleEndianChunksAndAcks() {
+        val assembler = LargeDataAssembler()
+        val first = byteArrayOf(63, 0x08, 0, 0, 0, 0, 1, 2, 3)
+        val second = byteArrayOf(63, 0x0A, 1, 0, 0, 0, 4, 5)
         assertNull(assembler.accept(first)?.payload)
         val result = assembler.accept(second)
         assertNotNull(result)

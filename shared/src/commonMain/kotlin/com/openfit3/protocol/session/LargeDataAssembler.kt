@@ -12,10 +12,12 @@ class LargeDataAssembler {
 
     private val chunks = ByteWriter()
     private var nextChunk = 0
+    private var bigEndianChunks = false
 
     fun reset() {
         chunks.clear()
         nextChunk = 0
+        bigEndianChunks = false
     }
 
     /** Returns null for a packet that is not a Health large-data chunk. */
@@ -26,8 +28,37 @@ class LargeDataAssembler {
             return Result(reply = acknowledgement(0, accepted = false))
         }
         val flag = message[1].toInt() and 0x03
-        val number = readLe32(message, 2) ?: 0
-        if (flag == FIRST && number == 0) reset()
+        val leNumber = readLe32(message, 2) ?: 0
+        val beNumber = ((message[2].toInt() and 0xff) shl 24) or
+            ((message[3].toInt() and 0xff) shl 16) or
+            ((message[4].toInt() and 0xff) shl 8) or
+            (message[5].toInt() and 0xff)
+        if (flag == FIRST && (leNumber == 0 || beNumber == 0)) reset()
+        val number = if (nextChunk == 0) {
+            when {
+                leNumber == 0 || beNumber == 0 -> 0
+                else -> {
+                    reset()
+                    return Result(reply = acknowledgement(0, accepted = false))
+                }
+            }
+        } else {
+            when {
+                leNumber == nextChunk && beNumber != nextChunk -> {
+                    bigEndianChunks = false
+                    leNumber
+                }
+                beNumber == nextChunk && leNumber != nextChunk -> {
+                    bigEndianChunks = true
+                    beNumber
+                }
+                leNumber == nextChunk -> leNumber
+                else -> {
+                    reset()
+                    return Result(reply = acknowledgement(leNumber.coerceAtLeast(0), accepted = false))
+                }
+            }
+        }
         if (flag !in FIRST..LAST || (flag == FIRST) != (number == 0) ||
             number != nextChunk ||
             nextChunk >= MAX_CHUNKS || chunks.length + message.size - HEADER_SIZE > MAX_BYTES) {
@@ -43,12 +74,28 @@ class LargeDataAssembler {
         return Result(payload = payload, reply = reply)
     }
 
-    private fun acknowledgement(chunkCount: Int, accepted: Boolean): ByteArray =
-        ByteWriter()
+    private fun acknowledgement(chunkCount: Int, accepted: Boolean): ByteArray {
+        val countBytes = if (bigEndianChunks) {
+            byteArrayOf(
+                ((chunkCount ushr 24) and 0xff).toByte(),
+                ((chunkCount ushr 16) and 0xff).toByte(),
+                ((chunkCount ushr 8) and 0xff).toByte(),
+                (chunkCount and 0xff).toByte(),
+            )
+        } else {
+            byteArrayOf(
+                (chunkCount and 0xff).toByte(),
+                ((chunkCount ushr 8) and 0xff).toByte(),
+                ((chunkCount ushr 16) and 0xff).toByte(),
+                ((chunkCount ushr 24) and 0xff).toByte(),
+            )
+        }
+        return ByteWriter()
             .u8(ACK_ID)
             .u8(if (accepted) ACK_ACCEPTED else ACK_REJECTED)
-            .le32(chunkCount)
+            .bytes(countBytes)
             .toByteArray()
+    }
 
     companion object {
         const val CHUNK_ID = 63

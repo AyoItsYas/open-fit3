@@ -23,62 +23,164 @@ codecs and handshake logic can be tested without Bluetooth hardware.
 - CCCD: `00002902-0000-1000-8000-00805f9b34fb`
 
 After connect, request MTU 517, discover services, subscribe to notifications, then wait
-for a raw 105-byte capability request (`byte[0] == 104`, `byte[1] == 0x14`). The negotiated
-SAP transport MTU is big-endian at `byte[0x2c..0x2d]`. Reply by flipping byte 1 to `0x15`
-and keep all other bytes identical.
+for a raw 105-byte link handshake (`byte[0] == 0x68`, `byte[1] == 0x14`). This is a GATT
+notification sent as a raw packet (not SAP-framed) almost immediately after the CCCD write
+(observed ~3 ms later). Verified on a stock watch:
+
+- Reply by flipping byte 1 to `0x15` and keeping every other byte identical.
+- If the handshake is left unanswered, the watch drops the link about 10 s later
+  (GATT status 19) and sends the same handshake again after reconnecting.
+- Layout observed in the 105-byte packet: byte 0 `0x68`; byte 1 `0x14` request / `0x15`
+  reply; ASCII `SAMSUNG_ACCESSORY__` at offset 6; watch name (`Galaxy Fit3 (F684)`) at
+  offset 0x32; a second `SAMSUNG` at offset 0x42; **negotiated SAP transport MTU** as
+  big-endian u16 at `byte[0x2c..0x2d]`, observed `01 f4` = **500**.
+- The GATT MTU reported by Android is 512 (`requestMtu(517)`); the SAP transport MTU of
+  500 from the handshake is what governs SAP framing below.
+- Because the handshake arrives before a host client can connect, the `fit3-bridge`
+  service retains the latest notification while no host client is attached and replays it
+  to the first client. In `probe.py` the reply is automatic.
 
 ## SAP framing
 
-Frame = `[length prefix][body][CRC16(body)]`, CRC-16/MODBUS big-endian.
+Frame = `[length prefix][body][CRC16(body)]`. CRC is CRC-16/MODBUS (reflected polynomial
+`0xA001`, initial value 0, no final xor), stored **big-endian** for both the prefix CRC and
+the body CRC.
 
-- Short prefix (transport MTU < 256): `length` as two equal bytes.
-- Long prefix: `[lenHi][lenLo][crc(lenHi,lenLo)]`.
-- Body flags: `(kind << 1)`, where kind `0` = single, `1` = FIRST, `2` = CONTINUE, `3` = LAST.
-- Second byte: `(stream << 5) | sequence` (sequence 0..15).
-- FIRST/single bodies include `serviceId` twice, then payload. Continuations carry only
-  header bytes 0..1 then payload.
+- With SAP transport MTU 500 (the value negotiated in the link handshake), every observed
+  frame uses the long prefix, even one-byte payloads:
+  `[lenHi][lenLo][crc16(lenHi,lenLo)]` then body then `crc16(body)`. `len` is the body
+  length; total frame size = `4 + len + 2 <= 500`.
+- Short prefix (transport MTU < 256, per original notes, not used with MTU 500):
+  `length` as two equal bytes.
+- Body layout: `[flags][b1]` then, for single/FIRST only, `[serviceId][serviceId]`, then
+  payload. Continuations carry only `[flags][b1]` then payload.
+- `flags = (kind << 1)` (bits 7-6 clear = data frame): kind `0` = single (`flags 0x00`),
+  `1` = FIRST (`flags 0x02`), `2` = CONTINUE, `3` = LAST (`flags 0x06`). No control frames
+  were seen in the verified sessions.
+- `b1 = (stream << 5) | sequence`: OpenFit3 uses stream 2 on every frame, so first/single
+  has `b1 = 0x40` and the single continuation has `b1 = 0x41`. Sequence 0 is the
+  first/single frame; it is not varied per message in the observed captures.
+- Maximum payload in a single/FIRST SAP frame is 490 bytes (body 494 + 4 prefix + 2 CRC =
+  500). Longer payloads are split FIRST + LAST: e.g. the 875-byte capability payload is
+  sent as 490 + 385 bytes, and a 970-byte health chunk as 490 + 480 bytes.
 
-Service ids: OOBE 1, call 3, weather 5, watchface 6, notifications 7, media 9, health 10,
-settings 11, alarm 13, widgets 15, quick messages 18, quick panel 19, apps 24, OTA 30.
+Service ids observed on the watch: OOBE 1, call 3, weather 5, watchface 6, notifications 7,
+media 9, health 10, settings 11, alarm 13, widgets 15, quick messages 18, quick panel 19,
+apps 24, OTA 30. Two additional ids appear in every fresh session and are not identified
+yet: **4** (sends variable request id 6: `86 00`) and **8** (sends fixed requests
+`0c`, `0d`, then `07 11 00 00 00 00 00 00 00 00`). Service 15 sends a repeated fixed
+request id 0 with a 0x14-byte nested parameter list (83 bytes total, starting
+`00 01 14 03 17 02 01 03 15 ...`), and service 24 replies with a variable response
+id 0 (`c0 02 01 03 0a ...`) during setup.
 
 ## Message headers
 
 `SaMessageCodec` implements Samsung message headers:
 `format:1 | type:1 | messageId:6` (format fixed=0/variable=1, type request=0/response=1).
+Observed examples: fixed request `0d`, fixed response `4d`, variable request `80`/`90`,
+variable response `c0`; service 10 uses Moden-style headers (`03` request, `43` response,
+`82` sync data, `42` sync ACK, `A0`/`E0` capability, `A2`/`E2` gateway-manager capability).
 
 ## Handshake and data pull
 
-1. **OOBE (service 1)**: `watchInfoRequest` → response `0x41` → `deviceStatusRequest`
-   (`02 01 00`) → response `0x42` → `initSettingsRequest` (time/zone/locale) → response `0x43`
-   → `userAgreementRequest` (`84 01 01`) → response `0x44`.
-2. **Health capability (service 10)**:
-   - Phone sends `0x34` (`mobileCapabilityRequest`) to probe.
-   - Watch sends `A2` (`GM_REQUEST_CAPABILITY`); reply `E2` with 6 params.
-   - Watch sends `A0` (`WEARABLE_REQUEST_CAPABILITY`) containing sequence at `E0`;
-     reply `E0` with a **binary Moden capability response** advertising protocol 4.51.
-     The stock Samsung Health 7.1.4.003 builder (`WearableDeviceCapability.a`) emits:
-     `A1 04 51` protocol, `A2 <le32>` SHealth version, `C0 02` response,
-     `C1 00` sender shealth, `C2 02` receiver wearable,
-     `AE 01 04 03 00` binning (pedometer=4, sleep=0),
-     `AC 03` Android config, `AD 01 00` launch unsupported, `B1 01` common sync,
-     and `C3` wearable-message capability (`message_version` 5.03, gzip, size 10000).
-     The stock phone response does **not** include request_data_manifest, device_feature
-     or 2way_data; those keys are parsed from the watch's incoming capability. OpenFit3
-     also echoes the `E0` sequence as a harmless extension. Response fits in one SAP
-     frame (~42 bytes) and is written verbatim.
-   - Phone sends `0x03` (`REQUEST_DATA`) with a 25-byte DeviceInfo body.
+Verified on a stock watch with a fresh BLE connection (OpenFit3 disabled, independent
+`fit3-bridge` + `probe.py`). Payloads below are SaMessage/Moden payloads inside the SAP
+frame unless marked as a raw link packet.
+
+1. **OOBE (service 1, phone-initiated)**. The watch does not start OOBE by itself. After
+   the link handshake the phone sends, in order:
+   - `watchInfoRequest`: TX `01 04 02 00 00 00 05 00 0e` (9 bytes) → RX header `41`
+     (120 bytes). Decoded fields include tag 1 `R390XXU0AZA3`, tag 2 `Galaxy Fit3`,
+     tag 3 `SM-R390`, plus serial/region/battery/TWiD fields.
+   - `deviceStatusRequest`: TX `02 01 00` → RX header `42`, payload
+     `01 01 02 01 03 01 04 01 05 01 06 01 07 01 09 00 0a 01 0b 01 0c 01 0d 01 0e 01`.
+   - `initSettingsRequest`: TX
+     `83 01 0d 00 02 00 03 0a <10-byte ASCII Unix seconds> 04 00 58 4d 05 01`
+     (24 bytes with `1798808750`; `58 4d` = `"XM"`) → RX `43 01 1e 02 00 03 01`.
+   - `userAgreementRequest`: TX `84 01 01` → RX `44` (single byte).
+   - Timing/order in the observed fresh session: the watch's initial burst (below)
+     arrives ~30 ms after the link handshake reply; OOBE runs over ~0.8 s. The pairing
+     of `44` can arrive after the first health capability request (`A2`/`E2`), so drivers
+     must not block waiting for `44` before servicing service 10.
+   - Initial watch burst before OOBE: svc 4 `86 00`; svc 8 `0c`, `0d`; svc 7
+     `90 01 06 01 31`; svc 9 `01 01 02`; svc 15 `00 01 14 03 17 02 01 03 15 ...` (83 bytes);
+     svc 10 `89 e0 <seqLo> <seqHi> 22 85 01 02 4c 27 03 05 03 23 11 00 00 00 10 00 11 0a 00 00 00 65 6e 5f 47 42 65 6e 5f 47 42`.
+     After setup the watch also sends svc 8 `07 11 00 00 00 00 00 00 00 00` and svc 24
+     `c0 02 01 03 0a ...`.
+2. **Health capability (service 10, Moden headers)**. Observed fresh-session order:
+   - Watch sends `A2` (`GM_REQUEST_CAPABILITY`): `a2 02 e0 <seqLo> <seqHi> e1 2d 01`
+     (8 bytes; count byte `02`, params `E0` sequence and `E1 2d 01`).
+   - Phone replies `E2` with 6 params (22 bytes):
+     `e2 06 d0 02 d1 00 d2 3b e7 6a 00 d3 c0 29 5c 00 e0 <seqLo> <seqHi> e1 2d 01`.
+     `D2`/`D3` are little-endian u32 version values (observed `0x6ae73b` and `0x5c29c0`);
+     `E0`/`E1` echo the request.
+   - Watch sends a `0x03` (`REQUEST_DATA`) frame, e.g.
+     `03 e0 <seq> 04 02 01 01 05 19 ...`; phone acknowledges
+     `43 e0 <seq> 04 02 01 01`.
+   - Watch sends `A0` (`WEARABLE_REQUEST_CAPABILITY`) as an **875-byte** payload split
+     across two SAP frames: first frame payload 490 bytes (`flags 0x02`, includes svc 10
+     twice), last continuation payload 385 bytes (`flags 0x06`, svc omitted). Payload
+     starts `a0 17 e0 <seqLo> <seqHi> ...` (`0x17` = 23 top-level params).
+   - Phone replies in one SAP frame with a **48-byte** binary Moden capability response
+     advertising protocol 4.51:
+     ```
+     e0 0c e0 <seqLo> <seqHi> a1 04 51 a2 3b e7 6a 00 c0 02 c1 00 c2 02
+     ae 01 04 03 00 ac 03 ad 01 00 b1 01 b3 04 01 0c e9 03
+     c3 01 01 03 01 02 05 03 04 10 27
+     ```
+     `e0 0c` = header + 12 params; `E0` echoes the watch sequence; `A1 04 51` is
+     protocol 4.51. The rest is the stock Samsung Health 7.1.4.003 builder
+     (`WearableDeviceCapability.a`) as previously documented: `A2` SHealth version,
+     `C0 02` response, `C1 00` sender shealth, `C2 02` receiver wearable,
+     `AE 01 04 03 00` binning (pedometer=4, sleep=0), `AC 03` Android config,
+     `AD 01 00` launch unsupported, `B1 01` common sync, `B3 04 01 0C E9 03` tracker
+     feature (`sleep_message` version **1001**), `C3` wearable-message capability
+     (`message_version` 5.03, gzip, size 10000). The stock phone response does **not**
+     include request_data_manifest, device_feature or 2way_data; those are parsed from
+     the watch's incoming `A0`.
+   - After setup the phone sends `34` (`mobileCapabilityRequest`, fixed request id 52,
+     no params) as a probe; the watch re-sends the same fragmented `A0` with a new
+     sequence and the phone replies with the same `E0` (48 bytes) echoing that sequence.
+     This was verified independently end-to-end.
 3. **Health sync (service 10)**:
-   - Watch sends `0x82` (`SYNC_DATA`) batches. Reply with sequence ACK:
-     `42 02 E0 <seqLo> <seqHi> 04 02 01 01`.
-   - Watch may send `0x03` (`REQUEST_DATA`, phone data); reply with
-     `43 E0 <seqLo> <seqHi> 04 02 01 01` (empty success).
-   - Large payloads use chunk id `63` (header: flag, 4-byte chunk index); acknowledge with
-     id `62`: `[62, 09|08, 4-byte count/index]`.
+   - Phone requests data with `0x03`. Captured payload is **31 bytes** including the
+     `03` header and `E0` sequence:
+     `03 e0 <seqLo> <seqHi> 05 19 01 00 02 00 00 03 04 33 04 00 00 00 00 05 00 00 00 00 06 <le32 syncTime> 07 01`
+     (example: `03 e0 14 27 05 19 01 00 02 00 00 03 04 33 04 00 00 00 00 05 00 00 00 00 06 bd d1 98 45 07 01`).
+     The feature block begins with type `0x05` (DeviceInfo); earlier notes called this a
+     25-byte body, but the observed payload is 31 bytes total (4 header/sequence + 27
+     bytes starting with `05`).
+   - Watch answers with **response** `43 e0 <seq> 04 02 01 01`, sometimes followed by
+     DeviceInfo fields (`... 05 19 01 ...`). A watch→phone `0x03` request is also
+     acknowledged by the phone with `43 e0 <seq> 04 02 01 01`. (The earlier note that the
+     watch replies with `0x03` is not what was observed; `0x03` is the request header and
+     `0x43` the response/ack header.)
+   - Watch sends `0x82` (`SYNC_DATA`) frames: `82 <count> e0 <seqLo> <seqHi> ...`.
+     Phone ACKs with `42 02 e0 <seqLo> <seqHi> 04 02 01 01`. The sequence is
+     little-endian u16.
+   - Large payloads are carried in **Moden chunks** with header byte **`0x3F`** (decimal
+     63): `3f <flag> <u32le index>` followed by up to 964 bytes of data (970 bytes total
+     for a full chunk). Observed flags: `08` first chunk (index 0), `09` middle chunks,
+     `0a` final chunk. Each 970-byte chunk is itself split over SAP into 490 + 480 payload
+     bytes. Reassembled chunk data starts with the normal Moden message, usually
+     `82 ...`. After the final chunk the receiver ACKs once with **`0x3E`** (decimal 62):
+     `3e 09 <u32le nextIndex>` where `nextIndex = lastIndex + 1` (observed
+     `3e 09 02 00 00 00` after final index 1, and `3e 09 09 00 00 00` after final index 8).
+     No per-intermediate-chunk ACK was observed. Earlier wording “chunk id 63 / id 62”
+     meant these decimal byte values (`0x3F`/`0x3E`), not literal `0x63`/`0x62`.
 4. **Battery/settings (service 11)**: battery is message id 2 with params 5=percent,
-   6=charging mode. After `BatteryCodec` decodes the frame and updates `ProtocolState.battery`,
-   `Fit3ProtocolSession.onBatteryReading` fires; the BLE client forwards that typed reading to
-   the profile trigger subsystem (`band/profile/trigger`) rather than reparsing raw frames.
-   Full settings is message id 32 (`0x60`). The watch's Sleep mode toggle
+   6=charging mode. Verified read-only independently: TX `02` → RX
+   `42 06 00 05 1e` (header `0x42` response id 2; parameter 6=charging mode 0, parameter
+   5=percent `0x1e` = 30%). After `BatteryCodec` decodes the frame and updates
+   `ProtocolState.battery`, `Fit3ProtocolSession.onBatteryReading` fires; the BLE client
+   forwards that typed reading to the profile trigger subsystem (`band/profile/trigger`)
+   rather than reparsing raw frames.
+   Full settings is message id 32 (`0x60`). Verified independently: TX `20` → RX
+   `60 16 00 00 01 00 02 00 03 01 04 01 05 01 00 06 01 00 07 01 08 00 09 00 0a 00 0b 00 0c 00 0d 01 0e 07 00 0f 14 00 10 00 00 11 01 00 12 00 00 13 01 14 00 15 00`
+   (0x60 response id 32, `0x16` = 22 parameters, then parameter ids `0x00..0x15` with
+   schema widths). Additional watch-initiated settings frames observed in the same fresh
+   session: `10 20 00` (fixed request id 16, parameter 32=0) and `23 20 01` (fixed request
+   id 35, parameter 32=1); their semantics are not yet confirmed. The watch's Sleep mode toggle
    arrives as a fixed request message id 11 with parameter 22 (`0b 16 01` = on,
    `0b 16 00` = off). Other watch-initiated setting changes arrive as fixed requests using
    the same id/parameter layout as the phone setters (captured: `06 08 01`/`06 08 00` for
@@ -99,8 +201,12 @@ settings 11, alarm 13, widgets 15, quick messages 18, quick panel 19, apps 24, O
 5. **Watch faces (service 6)**: fixed packets mirror the Samsung host-manager builders.
    `GET_ALL_INFO` id 0, `GET_BANDFACE_LIST` id 1, `GET_CURRENT_BANDFACE` id 2,
    `SET_CURRENT_BANDFACE` id 3 (`WF_ID`=4, `WF_SAMPLER_ID`=29), `INSTALL_BANDFACE` id 4
-   (`WF_ID`=4, `WF_SAMPLER_ID`=29), `DELETE_BANDFACE` id 5 (same params). The watch broadcasts
-   face switches as a fixed request id 3 (captured `03 04 fe 1d 00` = face 254, sampler 0).
+   (`WF_ID`=4, `WF_SAMPLER_ID`=29), `DELETE_BANDFACE` id 5 (same params). Read-only
+   queries were re-run independently and returned the same replies as the reference:
+   TX `02` → RX `42 04 6e 1d 00` (current face id 110, sampler 0);
+   TX `00` → RX `c0 00 6e 01 0a 02 01 03 01 18 08 04 6e 05 05 31 30 30 30 32 06 0e 77 66 5f 6e 61 6d 65 2d 30 30 31 31 30 30 08 00 09 00 0a 00 0b 01 0c 00`
+   (46 bytes); TX `09` → RX `49 19 01` (order type 1).
+   The watch broadcasts face switches as a fixed request id 3 (captured `03 04 fe 1d 00` = face 254, sampler 0).
    Install responses are `[22, status, 4, id, 29, sampler]` to response id 4; delete responses
    are `[4, id, 29, sampler, 26, ok]` to response id 5 (captured
    `45 04 6e 1d 00 1a 01` = deleted id 110 sampler 0, success). Face binaries are installed through
@@ -129,23 +235,32 @@ settings 11, alarm 13, widgets 15, quick messages 18, quick panel 19, apps 24, O
    notifications with `NotificationSyncSettings.shouldSync(packageName, channelId)` before
    building a `NotificationCodec.Notification`. After setup, the phone sends capability
    request `0d` (fixed request id 13) and waits for the watch response with id 13; until then
-   notifications are not transmitted. New notifications use a variable request header with
+   notifications are not transmitted. Verified independently: TX `0d` → RX
+   `4d 08 00 01 01 01 02 01 03 01 04 01 05 03 07 01 06 02 34 70` (20 bytes).
+   The watch's initial service-7 frame is
+   `90 01 06 01 31` (variable request id 16), and during a fresh session it also sends
+   `16 15 00 16 00 17 01 18 01 19 01 20 00 21 00` (fixed request id 22 with parameters
+   `0x15..0x21`). New notifications use a variable request header with
    message id 0 (popup) or 5 (silent), an attribute count, then TLV fields: 0 fixed=1,
    1 sequence (le32), 6 app id (short text, stable per package; Telegram = 226), 2 timestamp
-   (le64 ms), 3 title (short text ≤60 bytes), 4 body (u8 id + le16 length + ≤100 bytes),
+   (le64 ms), 3 title (short text ≤60 bytes), **4 body (u16le length + ≤100 bytes text)**,
    14 app name (short text), 15 fixed=1, 16 fixed=0, optional 12 category, optional 13
-   can-reply, and 18 package name (short text). The watch acknowledges with an 8-byte packet
+   can-reply, and 18 package name (short text). (The earlier “u8 id + le16 length” body
+   description was off by one: a captured notification frame is
+   `80 0a 00 01 | 01 01 00 00 00 | 06 05 "49615" | 02 0e d7 e3 d0 a2 01 00 00 | 03 10 "Charging control" | 04 19 00 "Battery is charged to 70%" | 0e 0e "Android System" | 0f 01 | 10 00 | 12 07 "android"`.)
+   The watch acknowledges with an 8-byte packet
    starting `40 01 <le32 sequence> 0b <accepted>` and emits band commands (delete, show on
    phone, clear all, reply). The watch also reports Do Not Disturb changes on service 7 as
    fixed request message id 21 with parameter 20 (`15 14 01` = DND on, `15 14 00` = DND off);
    the phone mirrors this to the Android interruption filter using notification policy access.
    Phone-side DND changes are sent back to the watch with the same service-7 message, with
-   duplicate state broadcasts suppressed. The watch's "Mute notifications on the phone" setting
-   arrives as fixed request message id 23 with parameter 20 (`17 14 01` = on, `17 14 00` = off)
-   on service 7; it is persisted as `NotificationSyncSettings.mutePhoneNotifications`, sent back
-   to the watch when its toggle changes or during setup, and forwarded notifications are
-   dismissed/muted on the phone when enabled. The watch's inactive-only notification setting is a
-   separate packet: fixed request message id 24 with parameter 20 with inverted wire polarity
+   duplicate state broadcasts suppressed. The watch's "Mute notifications on the phone"
+   setting: note that the captured `17 14 01` (fixed request id 23, parameter 20 = on) was a
+   **phone→watch** frame sent right after the `4d` capability response, not a watch request;
+   the watch's own initial service-7 state frame is the `16 15 00 ...` frame above.
+   `17 14 01` is persisted as `NotificationSyncSettings.mutePhoneNotifications` and sent
+   during setup; the watch's inactive-only notification setting is a separate packet:
+   fixed request message id 24 with parameter 20 with inverted wire polarity
    (`18 14 00` = on, `18 14 01` = off), persisted as `NotificationSyncSettings.screenOffOnly`
    and synced both ways. The protocol session wraps packets in
    `SERVICE_NOTIFICATIONS` SAP frames; notifications are only transmitted once `sapReady`,
@@ -173,12 +288,18 @@ settings 11, alarm 13, widgets 15, quick messages 18, quick panel 19, apps 24, O
 8. **Quick messages / call reject messages (service 18)**: after setup completes the phone
    sends fixed-format requests: id 2 quick-response switch `[02 03 01]` (param 3 enabled),
    id 0 quick response list, and id 1 call-reject list. Both lists are
-   `[id][0x00][count]` followed by repeated `[0x01][len][utf8]` entries. OpenFit3 seeds the
-   stock default call-reject messages ("Please text me.", "Can you call back?",
-   "I'll call you back.") so the watch's decline-with-message UI is populated.
+   `[id][0x00][count]` followed by repeated `[0x01][len][utf8]` entries. Captured examples
+   from a fresh session:
+   - TX id 0: `00 00 03 01 03 "Yes" 01 02 "No" 01 14 "Can't talk right now"` (header `00`,
+     reserved `00`, count 3, then three `[01][len][utf8]` entries)
+   - TX id 1: `01 00 03 01 0f "Please text me." 01 12 "Can you call back?" 01 13 "I'll call you back."`
+   OpenFit3 seeds the stock default call-reject messages so the watch's
+   decline-with-message UI is populated.
 9. **Watch faces (service 6)**: after setup completes and on every refresh, the phone
    requests the current face (message id 2), then 120 ms later requests all faces info
    (message id 0), then 240 ms later requests the current order type (message id 9).
+   Independent run of the three read-only requests: TX `02` → `42 04 6e 1d 00`,
+   TX `00` → `c0 00 6e 01 0a ...`, TX `09` → `49 19 01` (identical to the reference).
    The response carries maximum slots and a schema-tagged entry list
    (`tag 24`, field count, field/value pairs: 4=wire id, 8/29=sampler/style,
    6=name, 5=version, 11=current flag). Id-1 responses carry the same entry list;
@@ -195,15 +316,24 @@ settings 11, alarm 13, widgets 15, quick messages 18, quick panel 19, apps 24, O
 
 ## Health data types
 
-Health feature type ids are separate from outer command ids. Every `SYNC_DATA` body carries
-the feature type as `message[5]` (after the sequence field `E0`), then a per-record stream:
+Health feature type ids are separate from outer command ids. A `SYNC_DATA` frame is
+`[0x82][numberOfTotalParams]` followed by that many top-level parameters:
+
+- `0xE0` sequence number: 2 little-endian bytes.
+- `0x05` DeviceInfo: 1-byte payload length followed by its tagged payload.
+- a data feature type (e.g. 16, 17, 10, 141): a per-record stream. The watch may emit
+  multiple feature parameters in one frame (captured floor frames repeat type 141 for
+  each record and end with a DeviceInfo footer), so codecs must walk the whole parameter
+  list rather than assuming the feature is at `message[5]`.
+
+Feature record streams:
 
 - **Length-prefixed records** — `[continuation byte][le32 length][record bytes]`.
-  Uses: 16 sleep, 14 water, 19 stress, 10 heart rate, 112 SpO2, 18 sleep-data,
-  128 exercise, 137 sleep-combined, 139 sleep-raw.
+  Uses: 16 sleep, 19 stress, 10 heart rate, 112 SpO2, 18 sleep-data,
+  128 exercise, 137 sleep-combined, 139 sleep-raw, 134 food-goal.
 - **Fixed field-count records** — `[continuation byte][N tagged fields]` (no length).
-  Uses: 7 pedometer intervals (12 fields), 17 sleep-stage (8), 141 floors (7),
-  140 sleep-snoring (8), 138 sleep-goal (8).
+  Uses: 7 pedometer intervals (12 fields), 14 water (6), 17 sleep-stage (8),
+  141 floors (7), 140 sleep-snoring (8), 138 sleep-goal (8).
 
 Field encodings (Samsung "Moden" convention, all little-endian on the wire):
 
@@ -213,8 +343,8 @@ Field encodings (Samsung "Moden" convention, all little-endian on the wire):
 | `time_offset` | 4 bytes | UTC offset. `le32` signed (the Fit3 stores milliseconds here, e.g. `19800000` = +05:30). |
 | `int`/`long` | 4 bytes | counters, versions (create/modify `sh_ver` = `151`/`153`). |
 | `float` | 4 bytes | efficiency, recovery, awakening (IEEE-754). |
-| `u16` | 2 bytes | durations in minutes, sleep factors. |
-| `u8`/`byte` | 1 byte | score, has-sleep-data, sleep cycle, result type. |
+| `u16` | 2 bytes | Sleep factors, sleep duration. (The sleep decoders also accept a 4-byte-slot variant.) |
+| `u8`/`byte` | 1 byte | Sleep score, has-sleep-data, extra-data, sleep cycle. (The sleep decoders also accept a 4-byte-slot variant.) |
 | `data-uuid` | 16 bytes | identity fields `117`, `82`, `83`, `85` (see below). |
 | `blob` | `le32` length + payload | sleep-status (84) and raw binning (173). |
 
@@ -308,8 +438,8 @@ Sleep combined (137) — length-prefixed. This is where Fit3 places the real sle
 | 21 / 22 | original efficiency / sleep-score | 4 (float) / 1 |
 | 23 / 24 | sleep-duration / sleep-cycle | 2 / 1 |
 | 25 / 26 / 27 | movement-awakening / physical / mental recovery | 4 (float each) |
-| 28–37 | factor 01–10 | 2 (factor 8 = 1) |
-| 38 / 40 | data-version / total rem duration | 4 / 4 |
+| 28–37 | factor 01–10 | 2 |
+| 38 / 39 / 40 | data-version / extra-data / total rem duration | 4 / 1 / 4 |
 | 151 / 153 | versions | 4 |
 
 Sleep raw (139) — length-prefixed. Field `173` is a `blob`: `le32` byte length, then
@@ -337,8 +467,6 @@ UUID so existing episodes match newly captured data.
 
 ## Raw stream capture
 
-## Raw stream capture
-
 Enable **Settings → Developer → Record raw Bluetooth stream** to write every actual GATT
 write and notification to the app's internal data folder:
 
@@ -352,6 +480,35 @@ is opened per connection session when packets or events arrive. Recording is off
 Separately from this developer capture, decoded watch state and detailed health rows are
 persisted by `WatchDataPersister` into the local SQLite database (see `docs/DATABASE.md`),
 which can then sync supported records to Android Health.
+
+## Hardware verification
+
+On 2027-01-01 the phone↔watch protocol was exercised from the host with the independent
+`fit3-bridge` service and `tools/fit3-bridge/probe.py` (OpenFit3 disabled, fresh BLE link):
+
+- Link handshake `68 14 …` → `68 15 …`; negotiated SAP MTU 500 (`01 f4` at 0x2c).
+- SAP long-prefix framing, CRC-16/MODBUS, single and FIRST/LAST fragments; 875-byte `A0`
+  reassembled from 490 + 385 byte SAP frames.
+- OOBE sequence (`01`/`41`, `02`/`42`, `83`/`43`, `84`/`44`) and the watch's initial
+  service 4/8/7/9/15/10 burst.
+- Health capability `A2`/`E2`, `A0`/`E0`, the `34` probe re-sending `A0`, and the exact
+  48-byte capability response.
+- Health sync: phone `03` request → watch `43` response; watch `82` → `42` ACK;
+  `3F` chunk stream → `3E` final-chunk ACK (decoded from `3f 08/09/0a` chunks).
+- Battery (`02`/`42`), full settings (`20`/`60`), notification capability (`0d`/`4d`),
+  and watch-face reads (`02`/`42`, `00`/`c0`, `09`/`49`).
+
+To reproduce a fresh session (the watch link must fully drop to re-trigger the raw
+handshake):
+
+```bash
+tools/fit3-bridge/fit3-bridge.sh down
+sleep 12   # wait for the BLE ACL to close
+tools/fit3-bridge/fit3-bridge.sh up
+python3 tools/fit3-bridge/probe.py sync
+```
+
+`probe.py` logs every RX/TX frame with timestamps; pass `--log work/logs/<name>.log`.
 
 ## Adding new protocol features
 

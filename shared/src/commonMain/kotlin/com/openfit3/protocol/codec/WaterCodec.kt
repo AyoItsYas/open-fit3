@@ -32,10 +32,14 @@ object WaterCodec {
     )
 
     fun parse(message: ByteArray): List<Intake>? {
-        if (message.size < 6 || (message[0].toInt() and 0xff) != 0x82 ||
-            (message[2].toInt() and 0xff) != 0xe0 ||
-            (message[5].toInt() and 0xff) != DATA_TYPE) return null
-        return parseFeature(message, 6)?.intakes?.takeIf { it.isNotEmpty() }
+        val frame = ModenSyncFrame.parse(message) ?: return null
+        val blocks = frame.features.filter { it.type == DATA_TYPE }
+        if (blocks.isEmpty()) return null
+        val result = ArrayList<Intake>()
+        for (block in blocks) {
+            result += parseFeature(block.payload, 0)?.intakes ?: return null
+        }
+        return result.takeIf { it.isNotEmpty() }
     }
 
     private data class ParsedFeature(val intakes: List<Intake>, val end: Int)
@@ -63,7 +67,9 @@ object WaterCodec {
             }
 
             decodeRecord(fields)?.let(result::add)
-            if (more == 0) return ParsedFeature(result, offset)
+            if (more == 0) {
+                return if (offset == message.size) ParsedFeature(result, offset) else null
+            }
         }
         return null
     }

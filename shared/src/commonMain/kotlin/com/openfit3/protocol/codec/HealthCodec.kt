@@ -311,6 +311,17 @@ object HealthCodec {
         // B1 common sync address present
         params += byteArrayOf(CAPA_SYNC_ADDRESS.toByte(), 1)
 
+        // B3 tracker_feature: sleep_message (sub-tag 12) with version 1001. The stock
+        // plugin encoder writes tag, payload length, sub-param count, then sub-params;
+        // advertising this capability enables the watch's sleep-stage analysis mode.
+        params += byteArrayOf(
+            CAPA_TRACKER_FEATURE.toByte(),
+            4, // payload length: one count byte + one 3-byte sub-parameter
+            1, // one sub-parameter
+            12, // sleep_message
+            0xe9.toByte(), 0x03, // version 1001, little-endian
+        )
+
         // C3 wearable message capability (stock version is 5.03, size 10000, gzip).
         params += byteArrayOf(
             CAPA_WEARABLE_MESSAGE.toByte(),
@@ -513,14 +524,13 @@ object HealthCodec {
             val merged = WaterCodec.merge(next.waterIntakes, intakes, nowMillis)
             if (merged != next.waterIntakes) next = next.copy(waterIntakes = merged, lastSyncMillis = nowMillis)
         }
-        VitalCodec.parse(message)?.let { samples ->
-            val type = samples.first().type
+        VitalCodec.parse(message)?.groupBy { it.type }?.forEach { (type, samples) ->
             types += type
-            val sample = samples.maxByOrNull { it.measuredAt ?: Long.MIN_VALUE } ?: return@let
-            val at = sample.measuredAt ?: return@let
+            val sample = samples.maxByOrNull { it.measuredAt ?: Long.MIN_VALUE } ?: return@forEach
+            val at = sample.measuredAt ?: return@forEach
             val maxFuture = nowMillis + 5 * 60_000L
             val maxAge = if (type == DATA_SLEEP) 48 * 60 * 60_000L else 24 * 60 * 60_000L
-            if (at !in (nowMillis - maxAge)..maxFuture) return@let
+            if (at !in (nowMillis - maxAge)..maxFuture) return@forEach
             when (type) {
                 DATA_HEART_RATE -> {
                     val hr = sample.value?.takeIf { it in 25..250 }
@@ -608,51 +618,58 @@ object HealthCodec {
 
     /** Samsung's type-7 PedometerStepCount: continuation byte, then 12 fixed fields. */
     private fun parsePedometerIntervals(message: ByteArray): Map<Long, StepRecord>? {
-        if (message.size < 8 || (message[0].toInt() and 0xff) != 0x82 ||
-            (message[2].toInt() and 0xff) != 0xe0 ||
-            (message[5].toInt() and 0xff) != DATA_PEDO_STEP_COUNT) return null
+        val frame = ModenSyncFrame.parse(message) ?: return null
+        val blocks = frame.features.filter { it.type == DATA_PEDO_STEP_COUNT }
+        if (blocks.isEmpty()) return null
         val result = linkedMapOf<Long, StepRecord>()
-        var i = 6
-        repeat(128) {
-            if (i >= message.size) return result.takeIf { it.isNotEmpty() }
-            val more = message[i++].toInt() and 0xff
-            if (more !in 0..1) return null
-            var start: Long? = null
-            var count: Int? = null
-            var walk = 0
-            var run = 0
-            var distance = 0.0
-            var calories = 0.0
-            var duration = 0
-            val fields = intArrayOf(5, 1, 2, 3, 16, 17, 18, 19, 20, 21, 22, 23)
-            for (field in fields) {
-                if (i >= message.size || (message[i++].toInt() and 0xff) != field) return null
-                val width = if (field == 23) 1 else 4
-                if (i + width > message.size) return null
-                if (width == 4) {
-                    val raw = readLe32(message, i) ?: return null
-                    when (field) {
-                        1 -> start = (raw.toLong() and 0xffff_ffffL) * 1000L + 631_152_000_000L
-                        16 -> count = raw.takeIf { it in 0..100_000 }
-                        17 -> distance = Float.fromBits(raw).toDouble()
-                        19 -> calories = Float.fromBits(raw).toDouble()
-                        20 -> run = raw
-                        21 -> walk = raw
-                        22 -> duration = raw
+        for (block in blocks) {
+            val bytes = block.payload
+            var i = 0
+            var records = 0
+            while (true) {
+                if (records++ >= 128 || i >= bytes.size) return null
+                val more = bytes[i++].toInt() and 0xff
+                if (more !in 0..1) return null
+                var start: Long? = null
+                var count: Int? = null
+                var walk = 0
+                var run = 0
+                var distance = 0.0
+                var calories = 0.0
+                var duration = 0
+                val fields = intArrayOf(5, 1, 2, 3, 16, 17, 18, 19, 20, 21, 22, 23)
+                for (field in fields) {
+                    if (i >= bytes.size || (bytes[i++].toInt() and 0xff) != field) return null
+                    val width = if (field == 23) 1 else 4
+                    if (i + width > bytes.size) return null
+                    if (width == 4) {
+                        val raw = readLe32(bytes, i) ?: return null
+                        when (field) {
+                            1 -> start = (raw.toLong() and 0xffff_ffffL) * 1000L + 631_152_000_000L
+                            16 -> count = raw.takeIf { it in 0..100_000 }
+                            17 -> distance = Float.fromBits(raw).toDouble()
+                            19 -> calories = Float.fromBits(raw).toDouble()
+                            20 -> run = raw
+                            21 -> walk = raw
+                            22 -> duration = raw
+                        }
                     }
+                    i += width
                 }
-                i += width
+                val key = start ?: return null
+                val steps = count ?: return null
+                if (walk !in 0..steps || run !in 0..steps ||
+                    !distance.isFinite() || distance !in 0.0..100_000.0 ||
+                    !calories.isFinite() || calories !in 0.0..10_000.0 ||
+                    duration !in 0..86_400_000) return null
+                result[key] = StepRecord(steps, walk, run, distance, calories, duration)
+                if (more == 0) {
+                    if (i != bytes.size) return null
+                    break
+                }
             }
-            val key = start ?: return null
-            val steps = count ?: return null
-            if (walk !in 0..steps || run !in 0..steps ||
-                !distance.isFinite() || distance !in 0.0..100_000.0 ||
-                !calories.isFinite() || calories !in 0.0..10_000.0 ||
-                duration !in 0..86_400_000) return null
-            result[key] = StepRecord(steps, walk, run, distance, calories, duration)
-            if (more == 0) return result
         }
-        return null
+        return result.takeIf { it.isNotEmpty() }
     }
 
     private fun addStepHistory(history: List<Int>, previousSteps: Int?, newSteps: Int?): List<Int> =
