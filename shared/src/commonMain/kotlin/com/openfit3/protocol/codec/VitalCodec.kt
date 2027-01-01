@@ -30,7 +30,7 @@ object VitalCodec {
     }
 
     fun parse(message: ByteArray): List<Sample>? {
-        val frame = ModenSyncFrame.parse(message) ?: return null
+        val frame = ModemSyncFrame.parse(message) ?: return null
         val blocks = frame.features.filter { it.type in VITAL_TYPES }
         if (blocks.isEmpty()) return null
         val samples = ArrayList<Sample>()

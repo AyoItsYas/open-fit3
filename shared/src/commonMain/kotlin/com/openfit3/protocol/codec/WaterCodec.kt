@@ -32,7 +32,7 @@ object WaterCodec {
     )
 
     fun parse(message: ByteArray): List<Intake>? {
-        val frame = ModenSyncFrame.parse(message) ?: return null
+        val frame = ModemSyncFrame.parse(message) ?: return null
         val blocks = frame.features.filter { it.type == DATA_TYPE }
         if (blocks.isEmpty()) return null
         val result = ArrayList<Intake>()

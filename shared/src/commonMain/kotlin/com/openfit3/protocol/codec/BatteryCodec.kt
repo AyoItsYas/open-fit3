@@ -18,19 +18,19 @@ object BatteryCodec {
             val id = message[i].toInt() and 0xff
             val value = message[i + 1].toInt() and 0xff
             when (id) {
-                5 -> if (value in 0..100) level = value
-                6 -> if (value in 0..3) charging = value
+                5 -> {
+                    if (value !in 0..100) return null
+                    level = value
+                }
+                6 -> {
+                    if (value !in 0..3) return null
+                    charging = value
+                }
+                else -> return null
             }
             i += 2
         }
-        if (level == null || charging == null) {
-            for (p in 1 until message.lastIndex) {
-                when (message[p].toInt() and 0xff) {
-                    5 -> (message[p + 1].toInt() and 0xff).takeIf { it <= 100 }?.let { level = it }
-                    6 -> (message[p + 1].toInt() and 0xff).takeIf { it <= 3 }?.let { charging = it }
-                }
-            }
-        }
+        if (i != message.size) return null
         return if (level != null && charging != null) Reading(level, charging != 0) else null
     }
 }

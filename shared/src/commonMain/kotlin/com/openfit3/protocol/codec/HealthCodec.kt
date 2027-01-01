@@ -618,7 +618,7 @@ object HealthCodec {
 
     /** Samsung's type-7 PedometerStepCount: continuation byte, then 12 fixed fields. */
     private fun parsePedometerIntervals(message: ByteArray): Map<Long, StepRecord>? {
-        val frame = ModenSyncFrame.parse(message) ?: return null
+        val frame = ModemSyncFrame.parse(message) ?: return null
         val blocks = frame.features.filter { it.type == DATA_PEDO_STEP_COUNT }
         if (blocks.isEmpty()) return null
         val result = linkedMapOf<Long, StepRecord>()

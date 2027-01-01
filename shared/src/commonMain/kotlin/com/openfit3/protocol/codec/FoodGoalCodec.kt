@@ -29,7 +29,7 @@ object FoodGoalCodec {
     )
 
     fun parse(message: ByteArray): List<Goal>? {
-        val frame = ModenSyncFrame.parse(message) ?: return null
+        val frame = ModemSyncFrame.parse(message) ?: return null
         val blocks = frame.features.filter { it.type == FEATURE_TYPE }
         if (blocks.isEmpty()) return null
         val goals = ArrayList<Goal>()

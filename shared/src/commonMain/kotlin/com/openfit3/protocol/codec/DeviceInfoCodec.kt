@@ -27,7 +27,7 @@ object DeviceInfoCodec {
 
     /** Parses a sync frame whose first feature parameter is device info (type 5). */
     fun parse(message: ByteArray): Info? {
-        val frame = ModenSyncFrame.parse(message) ?: return null
+        val frame = ModemSyncFrame.parse(message) ?: return null
         val feature = frame.features.firstOrNull()
         if (feature == null || feature.type != FEATURE_TYPE) return null
         return parsePayload(feature.payload)

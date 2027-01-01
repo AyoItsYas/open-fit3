@@ -190,7 +190,7 @@ class SapCodecTest {
             SaMessageCodec.fixedResponse(2, SaMessageCodec.byteParam(5, 58), SaMessageCodec.byteParam(6, 0)),
         )
         assertEquals(BatteryCodec.Reading(58, false), BatteryCodec.parse(byteArrayOf(0x42, 5, 58, 6, 0)))
-        assertEquals(BatteryCodec.Reading(58, false), BatteryCodec.parse(byteArrayOf(0x42, 6, 0, 9, 77, 5, 58)))
+        assertNull(BatteryCodec.parse(byteArrayOf(0x42, 6, 0, 9, 77, 5, 58)))
         assertNull(BatteryCodec.parse(byteArrayOf(0x42, 5, 101, 6, 0)))
     }
 

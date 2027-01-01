@@ -327,7 +327,7 @@ object SleepCodec {
         noinline width: (Int) -> Int,
         build: (Map<Int, ByteArray>) -> T?,
     ): List<T>? {
-        val frame = ModenSyncFrame.parse(packet) ?: return null
+        val frame = ModemSyncFrame.parse(packet) ?: return null
         val blocks = frame.features.filter { it.type == type }
         if (blocks.isEmpty()) return null
         val result = ArrayList<T>()
@@ -361,7 +361,7 @@ object SleepCodec {
         width: (Int) -> Int,
         build: (Map<Int, ByteArray>) -> T?,
     ): List<T>? {
-        val frame = ModenSyncFrame.parse(packet) ?: return null
+        val frame = ModemSyncFrame.parse(packet) ?: return null
         val blocks = frame.features.filter { it.type == type }
         if (blocks.isEmpty()) return null
         val result = ArrayList<T>()
