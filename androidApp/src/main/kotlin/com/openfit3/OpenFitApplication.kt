@@ -3,10 +3,8 @@ package com.openfit3
 import android.app.Application
 import android.app.UiModeManager
 import com.openfit3.ui.theme.ThemeMode
-import com.openfit3.band.watchface.initWatchFacePhoneStore
 import com.openfit3.platform.getSettingsStorage
 import com.openfit3.platform.initBackgroundWakeLock
-import com.openfit3.platform.initSettingsStorage
 
 /**
  * Applies the stored theme to the application's resource night mode before the splash
@@ -15,9 +13,7 @@ import com.openfit3.platform.initSettingsStorage
 class OpenFitApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        initSettingsStorage(applicationContext)
         initBackgroundWakeLock(applicationContext)
-        initWatchFacePhoneStore(applicationContext)
         val themeMode = ThemeMode.fromStorage(
             getSettingsStorage().getString(KEY_THEME_MODE),
         )
