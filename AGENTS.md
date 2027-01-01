@@ -2,6 +2,8 @@
 
 ## Build & Verify
 
+After making changes to the codebase first lint, run tests, and build while resolving issues reported in each stage. 
+
 - Lint: ./gradlew :androidApp:lintDebug
 - Apply safe auto fixes: ./gradlew :androidApp:lintFix
 - Lint + All Checks: ./gradlew :androidApp:check 
@@ -9,7 +11,7 @@
   (output: `androidApp/build/outputs/apk/debug/androidApp-debug.apk`)
 - Run host tests (common + android host): `./gradlew :shared:testAndroidHostTest`
 - Single test class: add `--tests 'com.openfit3.protocol.SleepCodecTest'`
-- On a connected device: `adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk`,
+- On a connected device: ./gradlew :androidApp:installDebug
   launch `am start -n com.openfit3/.MainActivity`, verify UI with `screencap`,
   `uiautomator dump` (content descriptions expose chart data), and check `logcat` for crashes.
 - On-device debug database: `adb exec-out run-as com.openfit3 cat databases/openfit3.db > /tmp/openfit3.db`.

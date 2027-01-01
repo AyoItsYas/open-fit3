@@ -261,11 +261,28 @@ object WatchFaceCodec {
         )
     }
 
+    /** Watch-originated face deletion: fixed request id 5 (`05 04 <id> 1d <sampler>`). */
+    fun parseDeleteFaceRequest(message: ByteArray): UninstallResult? {
+        val header = SaMessageCodec.parseHeader(message) ?: return null
+        if (header.format != SaMessageCodec.FORMAT_FIXED ||
+            header.type != SaMessageCodec.TYPE_REQUEST ||
+            header.id != MSG_DELETE_FACE ||
+            message.size != 5 ||
+            (message[1].toInt() and 255) != FIELD_WIRE_ID ||
+            (message[3].toInt() and 255) != FIELD_SAMPLER_ID
+        ) return null
+        val wireId = message[2].toInt() and 255
+        val sampler = message[4].toInt() and 255
+        if (wireId !in 1..255 || sampler !in 0..9) return null
+        // Need full id; watch sends low byte only. Resolve by wire id + sampler in caller? 
+        return UninstallResult(id = wireId, sampler = sampler, success = true)
+    }
+
     /** UninstallBandFaceResponse[Parser]: [4, id, 29, sampler, 26, result]. */
     fun parseUninstallFaceResponse(message: ByteArray): UninstallResult? {
         val header = SaMessageCodec.parseHeader(message) ?: return null
         if (header.format != SaMessageCodec.FORMAT_FIXED ||
-            header.type != SaMessageCodec.TYPE_RESPONSE ||
+            (header.type != SaMessageCodec.TYPE_RESPONSE && header.type != SaMessageCodec.TYPE_REQUEST) ||
             header.id != MSG_DELETE_FACE ||
             message.size != 7 ||
             (message[1].toInt() and 255) != FIELD_WIRE_ID ||

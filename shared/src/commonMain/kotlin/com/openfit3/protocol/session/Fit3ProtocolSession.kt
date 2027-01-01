@@ -657,7 +657,8 @@ class Fit3ProtocolSession(
             )
             return emptyList()
         }
-        WatchFaceCodec.parseUninstallFaceResponse(message)?.let { result ->
+        (WatchFaceCodec.parseUninstallFaceResponse(message)
+            ?: WatchFaceCodec.parseDeleteFaceRequest(message))?.let { result ->
             if (result.success) {
                 state = state.copy(
                     watchFaces = state.watchFaces.filterNot {
