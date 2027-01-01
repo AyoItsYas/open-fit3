@@ -13,11 +13,7 @@ data class NotificationSyncSettings(
     val screenOffOnly: Boolean = false,
     val mutePhoneNotifications: Boolean = false,
     val disabledApps: Set<String> = emptySet(),
-    val disabledChannels: Set<String> = emptySet(),
 ) {
-    fun isAppEnabled(packageName: String): Boolean =
-        allAppsEnabled || packageName !in disabledApps
-
     /**
      * Returns whether a notification should be forwarded to the band.
      *
@@ -46,16 +42,14 @@ data class NotificationSyncSettings(
         const val KEY_SCREEN_OFF_ONLY = "notification_sync_screen_off_only"
         const val KEY_MUTE_PHONE_NOTIFICATIONS = "notification_mute_phone_notifications"
         const val KEY_DISABLED_APPS = "notification_sync_disabled_apps"
-        const val KEY_DISABLED_CHANNELS = "notification_sync_disabled_channels"
 
         fun load(storage: SettingsStorage): NotificationSyncSettings =
             NotificationSyncSettings(
-                enabled = storage.getString(KEY_ENABLED).toBoolean(),
+                enabled = storage.getString(KEY_ENABLED)?.toBoolean() ?: false,
                 allAppsEnabled = storage.getString(KEY_ALL_APPS_ENABLED)?.toBoolean() ?: true,
-                screenOffOnly = storage.getString(KEY_SCREEN_OFF_ONLY).toBoolean(),
-                mutePhoneNotifications = storage.getString(KEY_MUTE_PHONE_NOTIFICATIONS).toBoolean(),
+                screenOffOnly = storage.getString(KEY_SCREEN_OFF_ONLY)?.toBoolean() ?: false,
+                mutePhoneNotifications = storage.getString(KEY_MUTE_PHONE_NOTIFICATIONS)?.toBoolean() ?: false,
                 disabledApps = parseStoredSet(storage.getString(KEY_DISABLED_APPS)),
-                disabledChannels = parseStoredSet(storage.getString(KEY_DISABLED_CHANNELS)),
             )
 
         fun save(storage: SettingsStorage, settings: NotificationSyncSettings) {
@@ -67,10 +61,6 @@ data class NotificationSyncSettings(
                 settings.mutePhoneNotifications.toString(),
             )
             storage.putString(KEY_DISABLED_APPS, serializeStoredSet(settings.disabledApps))
-            storage.putString(
-                KEY_DISABLED_CHANNELS,
-                serializeStoredSet(settings.disabledChannels),
-            )
         }
 
         private fun parseStoredSet(value: String?): Set<String> =
