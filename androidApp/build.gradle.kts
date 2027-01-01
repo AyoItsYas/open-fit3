@@ -31,17 +31,36 @@ android {
         applicationId = "com.openfit3"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = (providers.gradleProperty("APP_VERSION_CODE").orNull
+            ?: System.getenv("APP_VERSION_CODE"))?.toIntOrNull() ?: 1
+        versionName = providers.gradleProperty("APP_VERSION_NAME").orNull
+            ?: System.getenv("APP_VERSION_NAME")
+            ?: "1.0"
     }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+    signingConfigs {
+        create("release") {
+            val storeFileProp = providers.gradleProperty("RELEASE_STORE_FILE").orNull
+                ?: System.getenv("RELEASE_STORE_FILE")
+            if (storeFileProp != null && file(storeFileProp).exists()) {
+                storeFile = file(storeFileProp)
+                storePassword = providers.gradleProperty("RELEASE_STORE_PASSWORD").orNull
+                    ?: System.getenv("RELEASE_STORE_PASSWORD")
+                keyAlias = providers.gradleProperty("RELEASE_KEY_ALIAS").orNull
+                    ?: System.getenv("RELEASE_KEY_ALIAS")
+                keyPassword = providers.gradleProperty("RELEASE_KEY_PASSWORD").orNull
+                    ?: System.getenv("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
